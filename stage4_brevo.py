@@ -1,0 +1,198 @@
+"""Stage 4: Brevo email sender."""
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from importlib import import_module
+from pathlib import Path
+from typing import Any, Dict, List
+
+from models import Contact
+from utils import load_dotenv_file, post_json
+
+load_dotenv = None
+
+
+BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
+
+
+def _configure_console() -> None:
+	for stream in (sys.stdout, sys.stderr):
+		try:
+			stream.reconfigure(encoding="utf-8")
+		except Exception:
+			pass
+
+
+def _load_dotenv() -> None:
+	global load_dotenv
+
+	if load_dotenv is not None:
+		load_dotenv(dotenv_path=Path(__file__).with_name(".env"))
+		return
+
+	try:
+		dotenv_module = import_module("dotenv")
+	except ImportError:
+		load_dotenv_file(Path(__file__).with_name(".env"))
+		return
+
+	load_dotenv = getattr(dotenv_module, "load_dotenv", None)
+	if load_dotenv is not None:
+		load_dotenv(dotenv_path=Path(__file__).with_name(".env"))
+	else:
+		load_dotenv_file(Path(__file__).with_name(".env"))
+
+
+def _timestamp() -> str:
+	return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _first_name(full_name: str) -> str:
+	parts = (full_name or "").strip().split()
+	return parts[0] if parts else "there"
+
+
+def _subject_for(contact: Contact) -> str:
+	return f"Quick question about {contact.company}'s outreach"
+
+
+def _html_body(contact: Contact) -> str:
+	first_name = _first_name(contact.name)
+	company = contact.company
+	return (
+		"<html><head></head><body>"
+		f"<p>Hi {first_name},</p>"
+		f"<p>I came across {company} and noticed you're scaling your sales outreach. "
+		"Most teams at your stage are still doing this manually -- copying emails, "
+		"updating spreadsheets, chasing unverified contacts.</p>"
+		"<p>We built Vocallabs to automate exactly this -- one domain in, verified "
+		"decision-maker emails + personalized outreach out. No human in the loop.</p>"
+		f"<p>Worth a 15-minute call to see if it fits what {company} is working on?</p>"
+		"<p>[Your name]</p>"
+		"</body></html>"
+	)
+
+
+def _build_payload(contact: Contact, sender_name: str, sender_email: str) -> Dict[str, Any]:
+	return {
+		"sender": {
+			"name": sender_name,
+			"email": sender_email,
+		},
+		"to": [
+			{
+				"email": contact.email,
+				"name": contact.name,
+			}
+		],
+		"subject": _subject_for(contact),
+		"htmlContent": _html_body(contact),
+	}
+
+
+def _post_email(api_key: str, payload: Dict[str, Any]) -> Any:
+	headers = {
+		"accept": "application/json",
+		"api-key": api_key,
+		"content-type": "application/json",
+	}
+	return post_json(BREVO_API_URL, headers=headers, payload=payload, timeout=30)
+
+
+def send_outreach(contacts: List[Contact]) -> dict:
+	"""
+	Sends personalized email to each contact.
+	Returns summary: {"sent": n, "failed": n, "errors": [...]}
+	"""
+
+	try:
+		_configure_console()
+		_load_dotenv()
+
+		api_key = os.getenv("BREVO_API_KEY", "").strip()
+		sender_email = os.getenv("BREVO_SENDER_EMAIL", "").strip()
+		sender_name = os.getenv("BREVO_SENDER_NAME", "Vocallabs").strip() or "Vocallabs"
+
+		if not api_key:
+			raise RuntimeError("Missing BREVO_API_KEY in environment")
+
+		if not sender_email:
+			raise RuntimeError("Missing BREVO_SENDER_EMAIL in environment")
+
+		sent = 0
+		failed = 0
+		errors: List[str] = []
+
+		for contact in contacts:
+			try:
+				print(f"[{_timestamp()}] Sending to {contact.email} ({contact.company})")
+				payload = _build_payload(contact, sender_name, sender_email)
+
+				attempts = 0
+				while True:
+					response = _post_email(api_key, payload)
+
+					if response.status_code == 429:
+						if attempts >= 1:
+							raise RuntimeError(f"Brevo rate limit persisted for {contact.email}")
+						time.sleep(2 ** attempts)
+						attempts += 1
+						continue
+
+					if response.status_code == 401:
+						raise RuntimeError("Brevo API authentication failed: invalid BREVO_API_KEY")
+
+					if not response.ok:
+						raise RuntimeError(f"Brevo send failed with HTTP {response.status_code}: {response.text}")
+
+					break
+
+				sent += 1
+
+			except RuntimeError:
+				raise
+			except Exception as exc:
+				failed += 1
+				error_message = f"{contact.email}: {exc}"
+				errors.append(error_message)
+				print(f"   ❌ {error_message}", file=sys.stderr)
+			finally:
+				time.sleep(1)
+
+		print(f"✅ Sent: {sent}  |  ❌ Failed: {failed}")
+		return {"sent": sent, "failed": failed, "errors": errors}
+
+	except RuntimeError:
+		raise
+	except Exception as exc:
+		return {"sent": 0, "failed": len(contacts), "errors": [str(exc)]}
+
+
+if __name__ == "__main__":
+	_configure_console()
+
+	sender_email = os.getenv("BREVO_SENDER_EMAIL", "").strip()
+	test_recipient = os.getenv("BREVO_TEST_RECIPIENT_EMAIL", sender_email).strip()
+
+	if not sender_email:
+		print("❌ Set BREVO_SENDER_EMAIL in your .env before running this test block.")
+		raise SystemExit(1)
+
+	if not test_recipient:
+		print("❌ Set BREVO_TEST_RECIPIENT_EMAIL or BREVO_SENDER_EMAIL before running this test block.")
+		raise SystemExit(1)
+
+	test_contact = Contact(
+		name=os.getenv("BREVO_TEST_RECIPIENT_NAME", "Test Recipient").strip() or "Test Recipient",
+		title="Test",
+		email=test_recipient,
+		company=os.getenv("BREVO_TEST_COMPANY", "Vocallabs").strip() or "Vocallabs",
+		domain=os.getenv("BREVO_TEST_DOMAIN", "vocallabs.com").strip() or "vocallabs.com",
+	)
+
+	result = send_outreach([test_contact])
+	print(result)
