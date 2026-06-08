@@ -56,23 +56,32 @@ def _first_name(full_name: str) -> str:
 	return parts[0] if parts else "there"
 
 
-def _subject_for(contact: Contact) -> str:
-	return f"Quick question about {contact.company}'s outreach"
-
-
-def _html_body(contact: Contact) -> str:
-	first_name = _first_name(contact.name)
-	company = contact.company
+def build_email_body(first_name: str, company: str) -> str:
 	return (
 		"<html><head></head><body>"
 		f"<p>Hi {first_name},</p>"
-		f"<p>I came across {company} and noticed you're scaling your sales outreach. "
-		"Most teams at your stage are still doing this manually -- copying emails, "
-		"updating spreadsheets, chasing unverified contacts.</p>"
-		"<p>We built Vocallabs to automate exactly this -- one domain in, verified "
-		"decision-maker emails + personalized outreach out. No human in the loop.</p>"
-		f"<p>Worth a 15-minute call to see if it fits what {company} is working on?</p>"
-		"<p>[Your name]</p>"
+		f"<p>I'm Shivprasad Mahind, a final-year Computer Engineering undergrad "
+		f"at PCCOE Pune with a published ML research paper and hands-on experience "
+		f"building production AI systems.</p>"
+		f"<p>I'm currently looking for internship opportunities in SDE, AI/ML, or "
+		f"Backend Engineering, and {company} caught my attention as a company doing "
+		f"interesting work in this space.</p>"
+		"<p>A few things I've built recently:</p>"
+		"<ul>"
+		"<li>A multi-task deep learning framework for medical image classification "
+		"(published research)</li>"
+		"<li>An end-to-end RAG pipeline handling 2,000+ PDFs with sub-1s latency</li>"
+		"<li>A Hinglish-first AI accounting assistant for Indian SMBs using "
+		"Sarvam AI</li>"
+		"</ul>"
+		"<p>If there's an open internship role or someone I should speak with, "
+		"I'd love the chance to connect.</p>"
+		"<p>GitHub: github.com/shivprasad08<br>"
+		"Portfolio: shivprasadportfolio.vercel.app</p>"
+		"<p>Best regards,<br>"
+		"Shivprasad Mahind<br>"
+		"shivprasad.mahind@gmail.com<br>"
+		"+91 8669820262</p>"
 		"</body></html>"
 	)
 
@@ -89,8 +98,8 @@ def _build_payload(contact: Contact, sender_name: str, sender_email: str) -> Dic
 				"name": contact.name,
 			}
 		],
-		"subject": _subject_for(contact),
-		"htmlContent": _html_body(contact),
+		"subject": f"Internship Inquiry — Shivprasad Mahind (CS Undergrad, PCCOE)",
+		"htmlContent": build_email_body(_first_name(contact.name), contact.company),
 	}
 
 
@@ -110,6 +119,10 @@ def send_outreach(contacts: List[Contact]) -> dict:
 	"""
 
 	try:
+		print("──────────────────────────────────────────────────")
+		print("  STAGE 4 OF 4 — Sending Outreach (Brevo)")
+		print("──────────────────────────────────────────────────")
+		stage_start = time.time()
 		_configure_console()
 		_load_dotenv()
 
@@ -164,6 +177,8 @@ def send_outreach(contacts: List[Contact]) -> dict:
 				time.sleep(1)
 
 		print(f"✅ Sent: {sent}  |  ❌ Failed: {failed}")
+		elapsed = round(time.time() - stage_start, 1)
+		print(f"  ⏱  Stage 4 completed in {elapsed}s")
 		return {"sent": sent, "failed": failed, "errors": errors}
 
 	except RuntimeError:

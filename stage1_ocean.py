@@ -116,6 +116,10 @@ def find_lookalike_domains(seed_domain: str, limit: int = 10) -> List[str]:
 	"""
 
 	try:
+		print("──────────────────────────────────────────────────")
+		print("  STAGE 1 OF 4 — Company Discovery (Ocean.io)")
+		print("──────────────────────────────────────────────────")
+		stage_start = time.time()
 		_configure_console()
 		_load_dotenv()
 
@@ -191,6 +195,8 @@ def find_lookalike_domains(seed_domain: str, limit: int = 10) -> List[str]:
 		for index, domain in enumerate(results, start=1):
 			print(f"   {index}. {domain}")
 
+		elapsed = round(time.time() - stage_start, 1)
+		print(f"  ⏱  Stage 1 completed in {elapsed}s")
 		return results
 
 	except Exception as exc:

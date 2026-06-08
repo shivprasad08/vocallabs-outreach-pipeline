@@ -96,9 +96,12 @@ def _extract_email_and_cadence(payload: Dict[str, Any]) -> Tuple[str, str, bool]
 
 
 def _post_email_finder(api_key: str, first_name: str, last_name: str, company_domain: str) -> Any:
+	header_name = os.getenv("PROSPEO_AUTH_HEADER", "X-KEY").strip() or "X-KEY"
+	key_prefix = os.getenv("PROSPEO_KEY_PREFIX", "").strip()
+	
 	headers = {
 		"Content-Type": "application/json",
-		"X-KEY": api_key,
+		header_name: f"{key_prefix}{api_key}".strip(),
 	}
 	payload = {
 		"first_name": first_name,
@@ -163,7 +166,6 @@ def resolve_emails(people: List[Person]) -> List[Contact]:
 	Person has: name, title, linkedin_url, company, domain
 	Contact has: name, title, email, company, domain
 	"""
-	return [Contact("Test Person", "CEO", "test@test.com", "TestCo", "test.com")]
 
 	_configure_console()
 	_load_dotenv()
@@ -182,6 +184,19 @@ def resolve_emails(people: List[Person]) -> List[Contact]:
 
 	for person in people:
 		try:
+			if person.email:
+				print(f"     ✅ {person.email} (from Hunter.io — pre-verified)")
+				contacts.append(
+					Contact(
+						name=person.name,
+						title=person.title,
+						email=person.email,
+						company=person.company,
+						domain=person.domain,
+					)
+				)
+				continue
+
 			person_name = (person.name or "").strip()
 			if not person_name:
 				print("  ⚠️ Empty name — skipping")

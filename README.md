@@ -27,7 +27,7 @@ You type one company name. The system does everything else — finding similar c
                        │ List of domains
                        ▼
 ┌─────────────────────────────────────────────────────┐
-│  STAGE 2 — Prospeo                                  │
+│  STAGE 2 — Hunter.io                                │
 │  Find decision makers (C-suite / VP level)          │
 │  domains → [name, title, linkedin_url, company]     │
 └──────────────────────┬──────────────────────────────┘

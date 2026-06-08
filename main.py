@@ -102,7 +102,7 @@ def run_pipeline(seed_domain: str) -> None:
 		raise SystemExit(1)
 	if not people:
 		print("❌ Stage 2 returned no contacts. Exiting.")
-		raise SystemExit(1)
+		sys.exit(1)
 
 	print()
 	try:

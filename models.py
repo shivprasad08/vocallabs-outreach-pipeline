@@ -10,6 +10,7 @@ class Person:
 	linkedin_url: str
 	company: str
 	domain: str
+	email: str = ""
 
 
 @dataclass

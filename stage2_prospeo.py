@@ -1,34 +1,21 @@
-"""Stage 2: Prospeo decision-maker finder."""
+"""Stage 2: Hunter.io decision-maker finder."""
 
 from __future__ import annotations
 
 import os
-import re
 import sys
 import time
 from importlib import import_module
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import List
 from urllib.parse import urlparse
 
 from models import Person
-from utils import load_dotenv_file, post_json
+from utils import load_dotenv_file
 
 load_dotenv = None
 
-
-PROSPEO_API_URL = "https://api.prospeo.io/search-person"
-PROSPEO_AUTH_HEADER = os.getenv("PROSPEO_AUTH_HEADER", "X-KEY").strip() or "X-KEY"
-PROSPEO_KEY_PREFIX = os.getenv("PROSPEO_KEY_PREFIX", "").strip()
-TARGET_TITLE_PATTERNS = (
-	r"\bceo\b",
-	r"\bcto\b",
-	r"\bcfo\b",
-	r"\bcoo\b",
-	r"\bvp\b",
-	r"\bvice president\b",
-	r"\bdirector\b",
-)
+HUNTER_API_KEY = os.getenv("HUNTER_API_KEY")
 
 
 def _configure_console() -> None:
@@ -80,244 +67,141 @@ def _normalize_domain(value: str) -> str:
 	return host.strip("/")
 
 
-def _matches_target_title(title: str) -> bool:
-	normalized = (title or "").strip().lower()
-	if not normalized:
-		return False
-
-	return any(re.search(pattern, normalized, flags=re.IGNORECASE) for pattern in TARGET_TITLE_PATTERNS)
-
-
-def _extract_people_and_company(result: Dict[str, Any]) -> tuple[Dict[str, Any], Dict[str, Any]]:
-	person = result.get("person") or {}
-	company = result.get("company") or {}
-	return person if isinstance(person, dict) else {}, company if isinstance(company, dict) else {}
-
-
-def _search_domain_page(api_token: str, domain: str, page: int) -> Any:
-	headers = {
-		PROSPEO_AUTH_HEADER: f"{PROSPEO_KEY_PREFIX}{api_token}".strip(),
-		"Content-Type": "application/json",
-	}
-	payload = {
-		"page": page,
-		"filters": {
-			"company": {
-				"websites": {
-					"include": [domain],
-				},
-			},
-		},
-	}
-
-	return post_json(PROSPEO_API_URL, headers=headers, payload=payload, timeout=30)
-
-
-def _search_domain_page_with_auth_variants(api_token: str, domain: str, page: int) -> Any:
-	variants = [
-		("X-KEY", ""),
-		("X-API-KEY", ""),
-		("Authorization", "Bearer "),
-	]
-
-	configured = (PROSPEO_AUTH_HEADER, PROSPEO_KEY_PREFIX)
-	for header_name, key_prefix in [configured, *variants]:
-		headers = {
-			header_name: f"{key_prefix}{api_token}".strip(),
-			"Content-Type": "application/json",
+def find_decision_makers_hunter(domain: str) -> List[Person]:
+	"""
+	Uses Hunter.io domain search.
+	Returns List[Person].
+	"""
+	try:
+		import requests
+		import os
+		
+		url = "https://api.hunter.io/v2/domain-search"
+		api_key = os.getenv("HUNTER_API_KEY") or HUNTER_API_KEY
+		# limit=10 set to conserve Hunter.io credits per domain
+		params = {
+			"domain": domain,
+			"api_key": api_key,
+			"limit": 10
 		}
-		payload = {
-			"page": page,
-			"filters": {
-				"company": {
-					"websites": {
-						"include": [domain],
-					},
-				},
-			},
-		}
-		response = post_json(PROSPEO_API_URL, headers=headers, payload=payload, timeout=30)
-		if response.status_code != 400:
-			return response
-		try:
-			error_payload = response.json()
-		except Exception:
-			continue
-		if not isinstance(error_payload, dict) or error_payload.get("error_code") != "INVALID_API_KEY":
-			return response
-
-	return response
+		
+		for attempt in range(2):
+			response = requests.get(url, params=params, timeout=10)
+			if response.status_code == 429:
+				if attempt == 0:
+					import time
+					time.sleep(5)
+					continue
+				else:
+					print(f"   ⚠️  Hunter.io rate limit persisted for {domain}")
+					return []
+			break
+		
+		if response.status_code == 200:
+			data = response.json()
+			emails = data.get("data", {}).get("emails", [])
+			organization = data.get("data", {}).get("organization", domain)
+			
+			people = []
+			seniority_keywords = [
+				"ceo", "cto", "cfo", "coo", "vp", "vice president",
+				"director", "head", "founder", "president", "chief"
+			]
+			
+			for contact in emails:
+				position = contact.get("position", "")
+				if not position:
+					continue
+					
+				# Filter for senior roles only
+				if not any(kw in position.lower() for kw in seniority_keywords):
+					continue
+				
+				first_name = contact.get("first_name", "")
+				last_name = contact.get("last_name", "")
+				name = f"{first_name} {last_name}".strip()
+				
+				if not name:
+					continue
+				
+				linkedin_url = contact.get("linkedin", "")
+				email = contact.get("value", "")
+				
+				people.append(Person(
+					name=name,
+					title=position,
+					linkedin_url=linkedin_url,
+					company=organization,
+					domain=domain,
+					email=email
+				))
+			
+			# Cap at 5 per domain
+			people = people[:5]
+			print(f"   ✅ Hunter.io found {len(people)} contacts at {domain}")
+			return people
+			
+		else:
+			print(f"   ⚠️  Hunter.io failed for {domain}: {response.status_code}")
+			return []
+			
+	except Exception as e:
+		print(f"   ⚠️  Hunter.io error for {domain}: {str(e)}")
+		return []
 
 
 def find_decision_makers(domains: List[str]) -> List[Person]:
 	"""
 	Takes list of domains, returns list of Person objects.
-	Processes each domain independently — failure on one domain
-	does not stop processing of remaining domains.
+	Processes each domain independently.
 	"""
-	return [Person("Test Person", "CEO", "", "TestCo", "test.com")]
+	# Hunter.io is the primary provider for Stage 2.
+	# Prospeo search endpoint was replaced due to exhausted credits.
 
 	try:
+		print("──────────────────────────────────────────────────")
+		print("  STAGE 2 OF 4 — Decision Maker Search (Hunter.io)")
+		print("──────────────────────────────────────────────────")
+		stage_start = time.time()
 		_configure_console()
 		_load_dotenv()
 
-		api_token = os.getenv("PROSPEO_API_KEY", "").strip()
+		api_token = os.getenv("HUNTER_API_KEY", "").strip()
 		if not api_token:
-			print("❌ Missing PROSPEO_API_KEY in environment", file=sys.stderr)
+			print("❌ Missing HUNTER_API_KEY in environment", file=sys.stderr)
 			return []
 
 		results: List[Person] = []
-		seen_linkedin_urls = set()
 		successful_companies = 0
-		processed_domains = 0
+		processed_domains = set()
 
 		for raw_domain in domains:
-			processed_domains += 1
 			domain = _normalize_domain(raw_domain)
 			if not domain:
 				print(f"👤 Finding decision makers at {raw_domain}...")
 				print("   ⚠️  No results found")
 				continue
 
+			if domain in processed_domains:
+				continue
+			processed_domains.add(domain)
+
 			print(f"👤 Finding decision makers at {domain}...")
 
-			try:
-				page = 1
-				domain_found = False
+			hunter_results = find_decision_makers_hunter(domain)
+			if hunter_results:
+				results.extend(hunter_results)
+				successful_companies += 1
 
-				while True:
-					attempts = 0
-					response = None
-
-					while True:
-						response = _search_domain_page_with_auth_variants(api_token, domain, page)
-
-						if response.status_code == 429:
-							if attempts >= 3:
-								print(f"   ⚠️  {domain}: rate limit persisted", file=sys.stderr)
-								break
-							sleep_seconds = 5 ** attempts
-							attempts += 1
-							time.sleep(sleep_seconds)
-							continue
-
-						break
-
-					if response is None:
-						break
-
-					if response.status_code == 401:
-						raise RuntimeError("Prospeo API authentication failed: invalid PROSPEO_API_KEY")
-
-					if response.status_code == 429:
-						break
-
-					if response.status_code == 400:
-						try:
-							error_payload = response.json()
-						except Exception:
-							error_payload = {}
-						error_code = error_payload.get("error_code") if isinstance(error_payload, dict) else None
-						if error_code == "INVALID_API_KEY":
-							raise RuntimeError("Prospeo API authentication failed: invalid PROSPEO_API_KEY")
-						if error_code == "NO_RESULTS":
-							break
-						print(f"   ⚠️  {domain}: request failed with HTTP 400", file=sys.stderr)
-						break
-
-					if not response.ok:
-						print(
-							f"   ⚠️  {domain}: request failed with HTTP {response.status_code}: {response.text}",
-							file=sys.stderr,
-						)
-						break
-
-					payload = response.json()
-					if not isinstance(payload, dict):
-						break
-
-					if payload.get("error") is True:
-						error_code = payload.get("error_code")
-						if error_code == "NO_RESULTS":
-							break
-						print(f"   ⚠️  {domain}: {error_code or 'unknown Prospeo error'}", file=sys.stderr)
-						break
-
-					page_results = payload.get("results") or []
-					pagination = payload.get("pagination") or {}
-
-					if not page_results:
-						break
-
-					for entry in page_results:
-						if not isinstance(entry, dict):
-							continue
-
-						person_data, company_data = _extract_people_and_company(entry)
-						title = str(
-							person_data.get("job_title")
-							or person_data.get("current_job_title")
-							or person_data.get("title")
-							or ""
-						).strip()
-						if not _matches_target_title(title):
-							continue
-
-						linkedin_url = str(person_data.get("linkedin_url") or person_data.get("linkedinUrl") or "").strip()
-						if not linkedin_url or linkedin_url in seen_linkedin_urls:
-							continue
-
-						name = str(
-							person_data.get("full_name")
-							or person_data.get("name")
-							or f"{person_data.get('first_name', '')} {person_data.get('last_name', '')}"
-						).strip()
-						company_name = str(company_data.get("name") or company_data.get("company_name") or "").strip()
-						result_domain = _normalize_domain(
-							str(company_data.get("domain") or company_data.get("website") or domain)
-						)
-
-						seen_linkedin_urls.add(linkedin_url)
-						results.append(
-							Person(
-								name=name,
-								title=title,
-								linkedin_url=linkedin_url,
-								company=company_name,
-								domain=result_domain or domain,
-							)
-						)
-						domain_found = True
-
-					total_pages = int(pagination.get("total_page") or 1)
-					if page >= total_pages:
-						break
-
-					page += 1
-					time.sleep(0.5)
-
-				if not domain_found:
-					print("   ⚠️  No results found")
-				else:
-					successful_companies += 1
-					domain_count = sum(1 for person in results if person.domain == domain)
-					print(f"   ✅ Found {domain_count} contacts")
-
-			except RuntimeError:
-				raise
-			except Exception as exc:
-				print(f"   ⚠️  {domain}: {exc}", file=sys.stderr)
-				continue
-
-			time.sleep(10)
+			time.sleep(1)
 
 		print(f"✅ Stage 2 complete: {len(results)} decision makers across {successful_companies} companies")
+		elapsed = round(time.time() - stage_start, 1)
+		print(f"  ⏱  Stage 2 completed in {elapsed}s")
 		return results
 
-	except RuntimeError:
-		raise
 	except Exception as exc:
-		print(f"❌ Unexpected error in Prospeo search: {exc}", file=sys.stderr)
+		print(f"❌ Unexpected error in Hunter search: {exc}", file=sys.stderr)
 		return []
 
 
